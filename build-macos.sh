@@ -1,11 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-case "$(uname -m)" in
-  arm64) rid=osx-arm64; cpu=arm64 ;;
-  x86_64) rid=osx-x64; cpu=intel ;;
-  *) exit 1 ;;
-esac
+[[ "$(uname -m)" == arm64 ]] || { echo "Apple Silicon required"; exit 1; }
 version=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' src/Voicecon/Voicecon.csproj)
 mkdir -p artifacts
 work=$(mktemp -d "$PWD/artifacts/mac.XXXXXXXX")
@@ -13,7 +9,7 @@ app="$work/volume/Voicecon.app"
 mac="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 mkdir -p "$mac" "$res"
-dotnet publish src/Voicecon.Mac -c Release -r "$rid" --self-contained true -p:Version="$version" -o "$mac"
+dotnet publish src/Voicecon.Mac -c Release -r osx-arm64 --self-contained true -p:Version="$version" -o "$mac"
 clang -fobjc-arc -O2 -dynamiclib -mmacosx-version-min=14.0 -install_name @rpath/libVoiceconNative.dylib \
   src/Voicecon.Mac/Native.m -o "$mac/libVoiceconNative.dylib" -framework Security -framework AppKit \
   -framework AVFoundation -framework AudioToolbox -framework CoreGraphics -framework ScreenCaptureKit \
@@ -47,7 +43,7 @@ plutil -lint "$app/Contents/Info.plist"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict --verbose "$app"
 ln -s /Applications "$work/volume/Applications"
-dmg="$PWD/artifacts/Voicecon-macOS-$cpu.dmg"
+dmg="$PWD/artifacts/Voicecon-macOS-arm64.dmg"
 hdiutil create -ov -fs HFS+ -format UDZO -volname Voicecon -srcfolder "$work/volume" "$dmg"
 hdiutil verify "$dmg"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$dmg"

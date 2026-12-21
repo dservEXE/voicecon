@@ -1,4 +1,4 @@
-name: Build macOS images
+name: Build Apple Silicon DMG
 on:
   workflow_call:
   push:
@@ -7,11 +7,7 @@ permissions:
   contents: read
 jobs:
   mac:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -21,6 +17,6 @@ jobs:
       - run: bash build-macos.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: dmg-${{ matrix.runner }}
-          path: artifacts/Voicecon-macOS-*.dmg
+          name: dmg-arm64
+          path: artifacts/Voicecon-macOS-arm64.dmg
           if-no-files-found: error
