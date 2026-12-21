@@ -13,8 +13,10 @@ jobs:
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
-  release:
-    needs: macos
+  windows:
+    outputs:
+      published: ${{ steps.version.outputs.published }}
+      version: ${{ steps.version.outputs.version }}
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -27,13 +29,15 @@ jobs:
         with:
           dotnet-version: 10.0.403
       - name: Read version
+        id: version
         shell: pwsh
         run: |
           [xml]$project = Get-Content src/Voicecon/Voicecon.csproj
           $version = [string]$project.Project.PropertyGroup.Version
-          "VERSION=$version" >> $env:GITHUB_ENV
+          "version=$version" >> $env:GITHUB_OUTPUT
           gh release view "v$version" --json tagName 2>$null
           if ($LASTEXITCODE -eq 0) { 'PUBLISHED=true' >> $env:GITHUB_ENV } else { 'PUBLISHED=false' >> $env:GITHUB_ENV }
+          if ($LASTEXITCODE -eq 0) { "published=true" >> $env:GITHUB_OUTPUT } else { "published=false" >> $env:GITHUB_OUTPUT }
           exit 0
       - name: Prepare verified media runtime
         if: env.PUBLISHED == 'false'
@@ -66,11 +70,6 @@ jobs:
           # No video helper left running after a stream stops (the runner has no GPU, so no real encoding here).
           dotnet run --project tests/Voicecon.Checks -c Release --no-build -- --encoder-checks
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: env.PUBLISHED == 'false'
-        with:
-          name: dmg-arm64
-          path: artifacts
       - name: Build executable and installer
         if: env.PUBLISHED == 'false'
         shell: pwsh
@@ -81,12 +80,33 @@ jobs:
           $process = Start-Process -FilePath ./artifacts/Voicecon-Setup.exe -ArgumentList @('--verify',('"'+$verify+'"')) -WindowStyle Hidden -PassThru -Wait
           if ($process.ExitCode -ne 0) { throw 'Installer verification failed.' }
           if ((Get-FileHash artifacts/Voicecon.exe).Hash -ne (Get-FileHash (Join-Path $verify Voicecon.exe)).Hash) { throw 'Installer payload mismatch.' }
-          $lines = Get-FileHash artifacts/Voicecon.exe,artifacts/Voicecon-Setup.exe,artifacts/Voicecon-macOS-arm64.dmg -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) }
-          $lines | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
-      - name: Publish optional update
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: env.PUBLISHED == 'false'
+        with:
+          name: windows
+          path: |
+            artifacts/Voicecon.exe
+            artifacts/Voicecon-Setup.exe
+          if-no-files-found: error
+  release:
+    needs: [macos, windows]
+    if: needs.windows.outputs.published == 'false'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          merge-multiple: true
+          path: artifacts
+      - name: Publish optional update
         shell: pwsh
         run: |
+          $lines = Get-FileHash artifacts/Voicecon.exe,artifacts/Voicecon-Setup.exe,artifacts/Voicecon-macOS-arm64.dmg -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) }
+          $lines | Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
           $footer = 'Windows x64. Install Voicecon-Setup.exe once; future updates appear as an optional highlighted banner in the app. Profiles are preserved and previous installed versions are replaced.'
           $notes = $footer
           # RELEASE_NOTES.md is used only when its first line names this exact version, so stale notes never reach a new release.

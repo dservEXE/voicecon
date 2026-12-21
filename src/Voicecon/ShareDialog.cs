@@ -7,11 +7,27 @@ public sealed class ShareDialog : ThemedDialog
     public const int QualityFps = 60, QualityHeight = 1080, QualityKbps = 6000;
     private readonly SegmentedPicker kind = new(), mode = new(), frames = new();
     private readonly ComboBox sources = Picker("Источник"), resolution = Picker("Разрешение");
-    internal static ComboBox Picker(string label) => new()
+    internal static ComboBox Picker(string label)
     {
-        AccessibleName = label, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
-        ForeColor = UiTheme.Current.Text, Font = UiTheme.Body, MaxDropDownItems = 12
-    };
+        var picker = new ComboBox
+        {
+            AccessibleName = label, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = UiTheme.Body.Height + 10,
+            ForeColor = UiTheme.Current.Text, Font = UiTheme.Body, MaxDropDownItems = 12
+        };
+        picker.DrawItem += (_, e) =>
+        {
+            var theme = UiTheme.Current;
+            var highlight = e.State.HasFlag(DrawItemState.Selected) && !e.State.HasFlag(DrawItemState.ComboBoxEdit);
+            using var brush = new SolidBrush(highlight ? UiTheme.Blend(theme.Field, theme.Accent, 0.4f) : theme.Field);
+            e.Graphics.FillRectangle(brush, e.Bounds);
+            var text = e.Index >= 0 && e.Index < picker.Items.Count ? picker.GetItemText(picker.Items[e.Index]) : picker.Text;
+            var bounds = Rectangle.Inflate(e.Bounds, -6, 0);
+            TextRenderer.DrawText(e.Graphics, text, picker.Font, bounds, picker.Enabled ? theme.Text : theme.Muted,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+        return picker;
+    }
     private readonly SlimSlider bitrate = new() { Minimum = 500, Maximum = 20000, Step = 500, AccessibleName = "Битрейт" };
     private readonly UiLabel bitrateValue = new(), estimate = new();
     private readonly ToggleRow sound = new();
@@ -35,7 +51,7 @@ public sealed class ShareDialog : ThemedDialog
         var card = new SurfacePanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 16) }; Padding = new Padding(10); Controls.Add(card);
         var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         card.Controls.Add(scroll);
-        var grid = new BufferedGrid { Dock = DockStyle.Top, Height = 670, ColumnCount = 1 }; grid.ColumnStyles.Add(new(SizeType.Percent, 100)); scroll.Controls.Add(grid);
+        var grid = new BufferedGrid { Dock = DockStyle.Top, Height = 634, ColumnCount = 1 }; grid.ColumnStyles.Add(new(SizeType.Percent, 100)); scroll.Controls.Add(grid);
         Shown += (_, _) =>
         {
             var area = Screen.FromControl(this).WorkingArea;
@@ -44,12 +60,13 @@ public sealed class ShareDialog : ThemedDialog
         void Row(TableLayoutPanel target, Control child, int height) { var row = target.RowCount++; target.RowStyles.Add(new(SizeType.Absolute, height)); child.Dock = DockStyle.Fill; child.Margin = Padding.Empty; target.Controls.Add(child, 0, row); }
         UiLabel Label(string text, Font? font = null, bool muted = true) => new() { Text = text, ForeColor = muted ? UiTheme.Current.Muted : UiTheme.Current.Text, TextAlign = ContentAlignment.MiddleLeft, Font = font ?? UiTheme.Caption, AutoEllipsis = true };
         Row(grid, Label("Что показать участникам?", UiTheme.Heading, false), 34);
-        Row(grid, Label("Передача начнётся только после кнопки ниже. Видео получают лишь те, кто нажмёт «Смотреть».", UiTheme.Small), 24);
+        Row(grid, Label("Видео увидят только те, кто нажмёт «Смотреть».", UiTheme.Small), 24);
         Row(grid, new BackdropPanel(), 8);
         var sourceHeader = Dialogs.Columns(-1, 120);
         var refresh = new SoftButton { Text = "Обновить", Tone = ButtonTone.Quiet, Dock = DockStyle.Fill, Margin = Padding.Empty };
         refresh.Click += (_, _) => Reload();
-        sourceHeader.Controls.Add(Label("ИСТОЧНИК"), 0, 0);
+        var sourceLabel = Label("ИСТОЧНИК"); sourceLabel.Dock = DockStyle.Fill;
+        sourceHeader.Controls.Add(sourceLabel, 0, 0);
         sourceHeader.Controls.Add(refresh, 1, 0);
         Row(grid, sourceHeader, 36);
         foreach (var k in Kinds) kind.Options.Add(new(k)); Row(grid, kind, 42); Row(grid, new BackdropPanel(), 8); Row(grid, sources, 40);

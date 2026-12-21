@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-[[ "$(uname -m)" == arm64 ]] || { echo "Apple Silicon required"; exit 1; }
+
 version=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' src/Voicecon/Voicecon.csproj)
 mkdir -p artifacts
 work=$(mktemp -d "$PWD/artifacts/mac.XXXXXXXX")
@@ -10,7 +10,7 @@ mac="$app/Contents/MacOS"
 res="$app/Contents/Resources"
 mkdir -p "$mac" "$res"
 dotnet publish src/Voicecon.Mac -c Release -r osx-arm64 --self-contained true -p:Version="$version" -o "$mac"
-clang -fobjc-arc -O2 -dynamiclib -mmacosx-version-min=14.0 -install_name @rpath/libVoiceconNative.dylib \
+clang -arch arm64 -fobjc-arc -O2 -dynamiclib -mmacosx-version-min=14.0 -install_name @rpath/libVoiceconNative.dylib \
   src/Voicecon.Mac/Native.m -o "$mac/libVoiceconNative.dylib" -framework Security -framework AppKit \
   -framework AVFoundation -framework AudioToolbox -framework CoreGraphics -framework ScreenCaptureKit \
   -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework CoreImage
@@ -49,7 +49,11 @@ hdiutil verify "$dmg"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mount" "$dmg"
 trap 'hdiutil detach "$work/mount"' EXIT
 codesign --verify --deep --strict "$work/mount/Voicecon.app"
-"$work/mount/Voicecon.app/Contents/MacOS/Voicecon" --self-test
-if [[ "${CI:-}" == true ]]; then
-  "$work/mount/Voicecon.app/Contents/MacOS/Voicecon" --ui-test
+bin="$work/mount/Voicecon.app/Contents/MacOS"
+for binary in Voicecon libVoiceconNative.dylib libcoreclr.dylib; do
+  lipo "$bin/$binary" -verify_arch arm64
+done
+if [[ "$(uname -m)" == arm64 ]]; then
+  "$bin/Voicecon" --self-test
+  if [[ "${CI:-}" == true ]]; then "$bin/Voicecon" --ui-test; fi
 fi

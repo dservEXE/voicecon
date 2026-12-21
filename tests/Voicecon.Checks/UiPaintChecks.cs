@@ -44,7 +44,40 @@ internal static class UiPaintChecks
         }
         using var form = new MainForm(true, "graphite"); Prepare(form); CheckBackgrounds(form); CheckCorners(form);
         typeof(MainForm).GetMethod("ShowPreviewCall", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, []); typeof(MainForm).GetMethod("OpenSettings", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, []); Prepare(form); CheckCorners(form);
-        using (var share = new ShareDialog(new Settings { ShareMode = "custom" })) { Prepare(share); CheckCorners(share); }
+        using (var share = new ShareDialog(new Settings { ShareMode = "custom" }))
+        {
+            share.StartPosition = FormStartPosition.Manual;
+            share.Location = new Point(-16000, -16000);
+            share.ShowInTaskbar = false;
+            share.Show();
+            Prepare(share); CheckCorners(share);
+            var resolution = Field<ComboBox>(share, "resolution");
+            var sources = Field<ComboBox>(share, "sources");
+            if (sources.DropDownStyle != ComboBoxStyle.DropDownList || share.Source == null) throw new Exception("Screen picker");
+            foreach (var picker in new[] { sources, resolution })
+            {
+                picker.DroppedDown = true;
+                if (!picker.DroppedDown) throw new Exception("Native list failed to open");
+                picker.DroppedDown = false;
+            }
+            resolution.SelectedIndex = 2;
+            if (share.Resolution != 1440) throw new Exception("Custom resolution");
+            var first = share.Source;
+            typeof(ShareDialog).GetMethod("Reload", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(share, []);
+            if (share.Source != first || share.Resolution != 1440) throw new Exception("Refresh lost the selection");
+            Directory.CreateDirectory("artifacts");
+            using var preview = new Bitmap(share.Width, share.Height);
+            share.DrawToBitmap(preview, new Rectangle(Point.Empty, share.Size));
+            preview.Save("artifacts/share-check.png");
+        }
+        using (var camera = new CameraDialog(["A", "B"], "optimized"))
+        {
+            Prepare(camera);
+            Field<ComboBox>(camera, "list").SelectedIndex = 1;
+            if (camera.SelectedCamera != 1) throw new Exception("Camera picker");
+        }
+        static T Field<T>(object instance, string name) =>
+            (T)instance.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(instance)!;
         using (var add = new AddFriendDialog("VCF1.test")) { Prepare(add); CheckCorners(add); }
         using var network = new NetworkDialog(new Settings()); Prepare(network); CheckBackgrounds(network);
         var on = UiSounds.CreatePcm(true); var off = UiSounds.CreatePcm(false);
