@@ -238,12 +238,14 @@ public sealed class Settings
             if (version < 1) value.Name = DefaultName;
             if (version < 2)
             {
+#if WINDOWS
                 // 0.7: shortcuts no longer have defaults. Clear the old factory chords the user never changed.
                 if (value.MicrophoneHotkey == (int)(Keys.Control | Keys.Shift | Keys.M)) value.MicrophoneHotkey = 0;
                 if (value.HeadphonesHotkey == (int)(Keys.Control | Keys.Shift | Keys.D)) value.HeadphonesHotkey = 0;
                 if (value.OpenWindowHotkey == (int)(Keys.Control | Keys.Shift | Keys.O)) value.OpenWindowHotkey = 0;
                 if (value.ScreenHotkey == (int)(Keys.Control | Keys.Shift | Keys.S)) value.ScreenHotkey = 0;
                 if (value.CameraHotkey == (int)(Keys.Control | Keys.Shift | Keys.C)) value.CameraHotkey = 0;
+#endif
                 if (!root.TryGetProperty(nameof(AnimationLevel), out _)) value.AnimationLevel = value.Animations ? "full" : "off";
             }
             value.ProfileDefaultsVersion = CurrentDefaultsVersion;
@@ -260,7 +262,7 @@ public sealed class Settings
             if (value.ConnectionRoute is not ("auto" or "direct" or "relay")) value.ConnectionRoute = "auto";
             if (value.ProtectedTurnPassword.Length > 0)
             {
-                try { value.TurnPassword = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(value.ProtectedTurnPassword), null, DataProtectionScope.CurrentUser)); }
+                try { value.TurnPassword = Encoding.UTF8.GetString(LocalSecrets.Unprotect(Convert.FromBase64String(value.ProtectedTurnPassword))); }
                 catch (Exception ex) when (ex is CryptographicException or FormatException) { value.ProtectedTurnPassword = ""; }
             }
             if (value.TalkKey is not (0x56 or 0x14 or 0x05 or 0x06)) value.TalkKey = 0x56;
@@ -272,7 +274,7 @@ public sealed class Settings
     public void Save() => Save(FilePath);
     public void Save(string path)
     {
-        ProtectedTurnPassword = TurnPassword.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(TurnPassword), null, DataProtectionScope.CurrentUser));
+        ProtectedTurnPassword = TurnPassword.Length == 0 ? "" : Convert.ToBase64String(LocalSecrets.Protect(Encoding.UTF8.GetBytes(TurnPassword)));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));

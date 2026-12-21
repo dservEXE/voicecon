@@ -6,7 +6,12 @@ public sealed class ShareDialog : ThemedDialog
     public const int OptimizedFps = 30, OptimizedHeight = 720, OptimizedKbps = 2000;
     public const int QualityFps = 60, QualityHeight = 1080, QualityKbps = 6000;
     private readonly SegmentedPicker kind = new(), mode = new(), frames = new();
-    private readonly ThemedComboBox sources = new(), resolution = new();
+    private readonly ComboBox sources = Picker("Источник"), resolution = Picker("Разрешение");
+    internal static ComboBox Picker(string label) => new()
+    {
+        AccessibleName = label, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
+        ForeColor = UiTheme.Current.Text, Font = UiTheme.Body, MaxDropDownItems = 12
+    };
     private readonly SlimSlider bitrate = new() { Minimum = 500, Maximum = 20000, Step = 500, AccessibleName = "Битрейт" };
     private readonly UiLabel bitrateValue = new(), estimate = new();
     private readonly ToggleRow sound = new();
@@ -21,20 +26,32 @@ public sealed class ShareDialog : ThemedDialog
     public int Fps => mode.SelectedIndex switch { 0 => OptimizedFps, 1 => QualityFps, _ => frames.SelectedIndex switch { 0 => 15, 1 => 30, 3 => 120, _ => 60 } };
     public int Resolution => mode.SelectedIndex switch { 0 => OptimizedHeight, 1 => QualityHeight, _ => resolution.SelectedIndex switch { 0 => 720, 1 => 1080, 2 => 1440, _ => 0 } };
     public int BitrateKbps => mode.SelectedIndex switch { 0 => OptimizedKbps, 1 => QualityKbps, _ => bitrate.Value };
-    public bool IncludeSound => sound.Checked;
+    public bool IncludeSound => sound.Enabled && sound.Checked;
 
     public ShareDialog(Settings settings)
     {
         this.settings = settings; Text = "Демонстрация экрана"; ClientSize = new Size(600, 730); Font = UiTheme.Body; AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterParent; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
         var card = new SurfacePanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 16) }; Padding = new Padding(10); Controls.Add(card);
-        var grid = new BufferedGrid { Dock = DockStyle.Fill, ColumnCount = 1 }; grid.ColumnStyles.Add(new(SizeType.Percent, 100)); card.Controls.Add(grid);
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        card.Controls.Add(scroll);
+        var grid = new BufferedGrid { Dock = DockStyle.Top, Height = 670, ColumnCount = 1 }; grid.ColumnStyles.Add(new(SizeType.Percent, 100)); scroll.Controls.Add(grid);
+        Shown += (_, _) =>
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            if (Height > area.Height) { Height = area.Height; Top = area.Top; }
+        };
         void Row(TableLayoutPanel target, Control child, int height) { var row = target.RowCount++; target.RowStyles.Add(new(SizeType.Absolute, height)); child.Dock = DockStyle.Fill; child.Margin = Padding.Empty; target.Controls.Add(child, 0, row); }
         UiLabel Label(string text, Font? font = null, bool muted = true) => new() { Text = text, ForeColor = muted ? UiTheme.Current.Muted : UiTheme.Current.Text, TextAlign = ContentAlignment.MiddleLeft, Font = font ?? UiTheme.Caption, AutoEllipsis = true };
         Row(grid, Label("Что показать участникам?", UiTheme.Heading, false), 34);
         Row(grid, Label("Передача начнётся только после кнопки ниже. Видео получают лишь те, кто нажмёт «Смотреть».", UiTheme.Small), 24);
         Row(grid, new BackdropPanel(), 8);
-        Row(grid, Label("ИСТОЧНИК"), 22);
+        var sourceHeader = Dialogs.Columns(-1, 120);
+        var refresh = new SoftButton { Text = "Обновить", Tone = ButtonTone.Quiet, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        refresh.Click += (_, _) => Reload();
+        sourceHeader.Controls.Add(Label("ИСТОЧНИК"), 0, 0);
+        sourceHeader.Controls.Add(refresh, 1, 0);
+        Row(grid, sourceHeader, 36);
         foreach (var k in Kinds) kind.Options.Add(new(k)); Row(grid, kind, 42); Row(grid, new BackdropPanel(), 8); Row(grid, sources, 40);
         Row(grid, new BackdropPanel(), 10);
         Row(grid, Label("КАЧЕСТВО"), 22);
@@ -77,13 +94,27 @@ public sealed class ShareDialog : ThemedDialog
     }
     private void Reload()
     {
-        sources.Items.Clear(); sources.Items.AddRange(ShareSources.Enumerate(Kinds[kind.SelectedIndex]).ToArray()); start.Enabled = sources.Items.Count > 0;
-        if (sources.Items.Count > 0) sources.SelectedIndex = 0; else { resolution.Items.Clear(); resolution.Items.Add("Нет доступных окон"); resolution.SelectedIndex = 0; }
+        var previous = Source;
+        var available = ShareSources.Enumerate(Kinds[kind.SelectedIndex]);
+        sources.BeginUpdate();
+        try
+        {
+            sources.Items.Clear();
+            sources.Items.AddRange(available.ToArray());
+            start.Enabled = sources.Enabled = resolution.Enabled = available.Count > 0;
+            if (available.Count == 0) sources.Items.Add("Нет источников. Откройте окно и нажмите «Обновить».");
+            sources.SelectedIndex = Math.Max(0, available.FindIndex(s => s.Window == previous?.Window &&
+                s.ProcessId == previous.ProcessId && s.MonitorIndex == previous.MonitorIndex));
+            sources.DropDownWidth = Math.Min(Screen.FromControl(this).WorkingArea.Width - 32,
+                available.Select(s => TextRenderer.MeasureText(s.Label, sources.Font).Width + 48).DefaultIfEmpty(360).Max());
+        }
+        finally { sources.EndUpdate(); }
         sound.Description = !ProcessLoopback.Supported ? "Звук приложения требует Windows 11 / сборку 20348+" : kind.SelectedIndex == 0 ? "Звук системы, кроме Voicecon — без эха звонка" : "Только выбранное приложение и его дочерние процессы";
         sound.Invalidate();
     }
     private void UpdateResolution()
     {
+        if (Source is null) return;
         var old = resolution.SelectedIndex; var size = Source?.Size ?? Size.Empty;
         resolution.Items.Clear(); resolution.Items.AddRange(["720p", "1080p", "1440p", $"Оригинал ({size.Width}×{size.Height})"]);
         resolution.SelectedIndex = old >= 0 && old < 4 ? old : settings.CustomResolution switch { 720 => 0, 1440 => 2, 0 => 3, _ => 1 };
@@ -92,7 +123,7 @@ public sealed class ShareDialog : ThemedDialog
     /// <summary>Remembers the choice for next time (mode and custom values).</summary>
     public void Save(Settings target)
     {
-        target.ShareMode = Mode; target.ShareSound = IncludeSound;
+        target.ShareMode = Mode; if (sound.Enabled) target.ShareSound = IncludeSound;
         if (Mode == "custom") { target.CustomFps = Fps; target.CustomResolution = Resolution; target.CustomBitrateKbps = bitrate.Value; }
         target.VideoFps = Fps; target.VideoResolution = Resolution;
     }
@@ -101,7 +132,7 @@ public sealed class ShareDialog : ThemedDialog
 /// <summary>Pick a camera and a quality preset.</summary>
 public sealed class CameraDialog : ThemedDialog
 {
-    private readonly ThemedComboBox list = new();
+    private readonly ComboBox list = ShareDialog.Picker("Камера");
     private readonly SegmentedPicker mode = new();
     public int SelectedCamera => list.SelectedIndex;
     public string Mode => mode.SelectedIndex == 1 ? "quality" : "optimized";

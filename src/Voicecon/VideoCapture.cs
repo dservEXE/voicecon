@@ -8,7 +8,7 @@ using Windows.Storage.Streams;
 
 namespace Voicecon;
 
-public static class VideoCodec
+public static partial class VideoCodec
 {
     private static readonly ImageCodecInfo jpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
     public static byte[] Encode(Bitmap source, byte kind, uint sequence, int maxWidth, int maxHeight)
@@ -37,23 +37,7 @@ public static class VideoCodec
         using var stream = new MemoryStream(packet, 5, packet.Length - 5, false); using var image = Image.FromStream(stream, true, true);
         return new Bitmap(image);
     }
-    private static bool ValidJpeg(ReadOnlySpan<byte> data)
-    {
-        if (data.Length < 8 || data[0] != 0xFF || data[1] != 0xD8) return false;
-        var at = 2;
-        while (at + 8 < data.Length)
-        {
-            if (data[at++] != 0xFF) return false; while (at < data.Length && data[at] == 0xFF) at++;
-            if (at >= data.Length) return false; var marker = data[at++]; if (marker is 0xD9 or 0xDA) return false;
-            if (at + 2 > data.Length) return false; var length = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(at, 2)); if (length < 2 || at + length > data.Length) return false;
-            if (marker is 0xC0 or 0xC2)
-            {
-                if (length < 8) return false; var h = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(at + 3, 2)); var w = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(at + 5, 2)); return w is > 0 and <= 1280 && h is > 0 and <= 720;
-            }
-            at += length;
-        }
-        return false;
-    }
+
 }
 
 public sealed class VideoCapture : IDisposable
@@ -80,6 +64,7 @@ public sealed class VideoCapture : IDisposable
     { fps = frames is 15 or 30 or 60 or 120 ? frames : 30; resolution = height is 720 or 1080 or 1440 ? height : 0; bitrate = Math.Max(0, bitrateKbps); }
     public async Task StartScreenAsync(ShareSource source)
     {
+        if (!ShareSources.Available(source)) throw new IOException("Источник изменился. Обновите список и выберите его заново.");
         StopScreen(); var generation = ++screenGeneration; var encoder = screenEncoder = new VideoEncoder("screen"); screenActive = true;
         try
         {

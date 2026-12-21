@@ -76,7 +76,7 @@ public sealed class ContactBook : IDisposable
         catch (JsonException ex) { throw new ContactBookCorruptException("Файл contacts.json повреждён.", ex); }
         if (data is null || string.IsNullOrEmpty(data.ProtectedKey) || !ValidInbox(data.Inbox)) throw new ContactBookCorruptException("Файл contacts.json повреждён или неполон.");
         byte[] secret;
-        try { secret = ProtectedData.Unprotect(Convert.FromBase64String(data.ProtectedKey), null, DataProtectionScope.CurrentUser); }
+        try { secret = LocalSecrets.Unprotect(Convert.FromBase64String(data.ProtectedKey)); }
         catch (FormatException ex) { throw new ContactBookCorruptException("Файл contacts.json повреждён: ключ записан неверно.", ex); }
         catch (CryptographicException ex) { throw new ContactBookCorruptException("Ключ контактов не расшифровывается. Обычно так бывает, если файл перенесён с другого компьютера или из другой учётной записи Windows.", ex); }
         try
@@ -107,6 +107,19 @@ public sealed class ContactBook : IDisposable
         lock (sync) { Friends.RemoveAll(f => f.Id == friend.Id); unreadable.RemoveAll(f => f.Id == friend.Id); Friends.Add(friend); Save(); }
     }
     public void Remove(string id) { lock (sync) { Friends.RemoveAll(f => f.Id == id); Save(); } }
+    public bool Rename(string id, string name)
+    {
+        lock (sync)
+        {
+            var index = Friends.FindIndex(f => f.Id == id);
+            if (index < 0 || Friends[index].Name == name) return false;
+            var old = Friends[index];
+            Friends[index] = old with { Name = name };
+            try { Save(); }
+            catch { Friends[index] = old; throw; }
+            return true;
+        }
+    }
     private byte[] SharedKey(FriendCard friend)
     {
         using var remote = ECDiffieHellman.Create(); remote.ImportSubjectPublicKeyInfo(Convert.FromBase64String(friend.PublicKey), out _);
@@ -141,9 +154,14 @@ public sealed class ContactBook : IDisposable
                 aes.Decrypt(Convert.FromBase64String(envelope.N), cipher, Convert.FromBase64String(envelope.T), plain, Encoding.ASCII.GetBytes(friend.Id + Id));
                 var signal = JsonSerializer.Deserialize<CallSignal>(plain);
                 var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                if (signal is null || !Guid.TryParse(signal.Id, out _) || signal.Kind is not ("offer" or "answer" or "reject" or "cancel" or "busy" or "msg" or "rcpt")) return null;
+                if (signal is null || !Guid.TryParse(signal.Id, out _) || signal.Kind is not ("offer" or "answer" or "reject" or "cancel" or "busy" or "msg" or "rcpt" or "profile" or "profile-query")) return null;
                 // Call signals are live (±90 s); chat messages and their receipts may have waited for us on the delivery service.
                 if (signal.Kind is "msg" or "rcpt" ? signal.Time < now - MessageLifetimeSeconds || signal.Time > now + 300 : signal.Time < now - 90 || signal.Time > now + 90) return null;
+                if (signal.Kind is "profile" or "profile-query")
+                {
+                    if (signal.Code is not { Length: > 0 and <= 48 } name || string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl)) return null;
+                    signal = signal with { Code = name.Trim() };
+                }
                 if (signal.Kind == "msg")
                 {
                     if (signal.Code is not { Length: > 0 } text) return null;
@@ -165,7 +183,7 @@ public sealed class ContactBook : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!); var secret = key.ExportPkcs8PrivateKey();
         try
         {
-            var protectedKey = ProtectedData.Protect(secret, null, DataProtectionScope.CurrentUser);
+            var protectedKey = LocalSecrets.Protect(secret);
             var data = JsonSerializer.Serialize(new Stored(inbox, Convert.ToBase64String(protectedKey), [.. Friends, .. unreadable]));
             File.WriteAllText(path + ".tmp", data); File.Move(path + ".tmp", path, true);
         }

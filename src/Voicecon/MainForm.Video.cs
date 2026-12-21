@@ -63,16 +63,17 @@ public sealed partial class MainForm
         if (screenStarting) return;
         if (capture.ScreenActive) { StopScreen(); return; }
         if (room?.ConnectedCount is not > 0) { SetHint("Демонстрация доступна во время звонка."); return; }
+        var session = room;
         screenStarting = true;
         try
         {
             ShowWindow(); using var picker = new ShareDialog(settings) { Icon = Icon };
-            if (picker.ShowDialog(this) != DialogResult.OK || picker.Source is not { } source || room?.ConnectedCount is not > 0) return;
+            if (picker.ShowDialog(this) != DialogResult.OK || picker.Source is not { } source || room != session || room?.ConnectedCount is not > 0) return;
             picker.Save(settings); SaveSettings();
             SetHint("Подготавливаем видеокодировщик…"); await Task.Run(() => MediaRuntime.Executable);
-            if (room?.ConnectedCount is not > 0) return;
+            if (room != session || room?.ConnectedCount is not > 0) return;
             capture.Configure(picker.Fps, picker.Resolution, picker.BitrateKbps); await capture.StartScreenAsync(source);
-            if (room?.ConnectedCount is not > 0) { capture.StopScreen(); return; }
+            if (!capture.ScreenActive || room != session || room?.ConnectedCount is not > 0) { capture.StopScreen(); return; }
             room.AnnounceStream(1, capture.ScreenSize.Width, capture.ScreenSize.Height, picker.Fps);
             Cue(NotificationCue.ScreenShareOn);
             SetHint("Экран в эфире. Участники увидят его, когда нажмут «Смотреть» — пока никто не смотрит, кадры не кодируются.");
@@ -98,13 +99,15 @@ public sealed partial class MainForm
         cameraStarting = true;
         try
         {
-            ShowWindow(); var cameras = await VideoCapture.CamerasAsync();
+            var session = room; ShowWindow(); var cameras = await VideoCapture.CamerasAsync();
             if (cameras.Count == 0) throw new InvalidOperationException("Windows не нашла доступную камеру.");
             using var dialog = new CameraDialog(cameras.Select(c => c.DisplayName).ToArray(), settings.CameraMode) { Icon = Icon };
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.SelectedCamera < 0 || room?.ConnectedCount is not > 0) return;
             settings.CameraMode = dialog.Mode; SaveSettings();
-            await Task.Run(() => MediaRuntime.Executable); capture.Configure(dialog.Fps, dialog.Resolution, dialog.BitrateKbps); await capture.StartCameraAsync(cameras[dialog.SelectedCamera]);
-            if (room?.ConnectedCount is not > 0) { await capture.StopCameraAsync(); return; }
+            await Task.Run(() => MediaRuntime.Executable);
+            if (room != session || room?.ConnectedCount is not > 0) return;
+            capture.Configure(dialog.Fps, dialog.Resolution, dialog.BitrateKbps); await capture.StartCameraAsync(cameras[dialog.SelectedCamera]);
+            if (!capture.CameraActive || room != session || room?.ConnectedCount is not > 0) { await capture.StopCameraAsync(); return; }
             room.AnnounceStream(2, capture.CameraSize.Width, capture.CameraSize.Height, dialog.Fps); Cue(NotificationCue.CameraOn);
         }
         catch (Exception ex) { SetHint("Не удалось включить камеру: " + ex.Message); }

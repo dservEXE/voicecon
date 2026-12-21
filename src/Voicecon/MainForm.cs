@@ -90,7 +90,7 @@ public sealed partial class MainForm : Form
         stopVideoItem = new ToolStripMenuItem("Остановить демонстрацию и камеру", null, (_, _) => StopOwnVideo()) { Enabled = false }; menu.Items.Add(stopVideoItem);
         menu.Items.Add("О приложении и лицензии", null, (_, _) => { using var about = new AboutDialog(); about.ShowDialog(this); });
         menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Выйти полностью", null, (_, _) => { quitting = true; Close(); });
-        tray = new NotifyIcon { Icon = Icon, Text = "Voicecon", Visible = true, ContextMenuStrip = menu };
+        tray = new NotifyIcon { Icon = Icon, Text = "Voicecon", Visible = startInTray, ContextMenuStrip = menu };
         tray.DoubleClick += (_, _) => ShowWindow(); tray.BalloonTipClicked += (_, _) => ShowWindow();
     }
 
@@ -184,7 +184,9 @@ public sealed partial class MainForm : Form
         if (contacts is null || previewMode) return;
         mailbox?.Dispose(); mailbox = new CallMailbox(contacts, contacts.OwnCard(settings.Name, settings.SignalingServer));
         var current = mailbox;
-        mailbox.ConnectivityChanged += ready => Dispatch(() => { if (mailbox == current) SetDelivery(ready ? "В сети · входящие доступны" : "Нет связи с сервисом доставки", ready); });
+        mailbox.ConnectivityChanged += ready => Dispatch(() => { if (mailbox != current) return;
+            SetDelivery(ready ? "В сети · входящие доступны" : "Нет связи с сервисом доставки", ready);
+            if (ready) current.SyncNames(settings.Name); });
         mailbox.Since = settings.MailboxSince;
         mailbox.SinceChanged += since => Dispatch(() => { if (since > settings.MailboxSince) { settings.MailboxSince = since; SaveSettings(); } });
         mailbox.Received += (friend, signal) => Dispatch(async () =>
@@ -349,6 +351,16 @@ public sealed partial class MainForm : Form
 
     private async Task OnSignal(FriendCard friend, CallSignal signal)
     {
+        if (signal.Kind is "profile-query" or "profile")
+        {
+            if (mailbox?.ApplyProfile(friend, signal, settings.Name) == true)
+            {
+                if (selected?.Key == "f:" + friend.Id) selected = selected with { Title = signal.Code! };
+                if (active?.Key == "f:" + friend.Id) active = active with { Title = signal.Code! };
+                RefreshContacts();
+            }
+            return;
+        }
         if (signal.Kind == "msg") { ReceiveMessage(friend, signal); return; }
         if (signal.Kind == "rcpt") { if (Receipt.Parse(signal.Code) is { } receipt && ReceiptKey(friend, signal.Group) is { } key) ApplyReceipt(key, receipt); return; }
         if (signal.Kind == "offer")
@@ -359,7 +371,7 @@ public sealed partial class MainForm : Form
             incomingCall = new(friend, signal.Id, signal.Code, DateTimeOffset.UtcNow.AddSeconds(45), signal.Group, signal.Title);
             incomingTitle.Text = signal.Group is null ? friend.Name + " звонит вам" : $"{friend.Name} зовёт в группу «{signal.Title ?? "Группа"}»";
             SetStatus("Вам звонит " + friend.Name, null); if (!previewMode) PlayRingtone();
-            tray?.ShowBalloonTip(6000, "Входящий звонок", friend.Name + " звонит в Voicecon", ToolTipIcon.Info);
+            if (!previewMode && (!IsViewing() || settingsOpen || !Enabled)) ShowCaller();
             RefreshControls(); AnimateIncoming();
         }
         else if (signal.Kind == "cancel" && incomingCall is { } pending && pending.Id == signal.Id && pending.Friend.Id == friend.Id)
@@ -397,7 +409,37 @@ public sealed partial class MainForm : Form
     }
     private async Task SendQuiet(FriendCard friend, CallSignal signal)
     { try { if (mailbox is not null) await mailbox.SendAsync(friend, signal); } catch { } }
-    private void ClearIncoming() { incomingCall = null; sounds.StopRing(); UiMotion.Cancel(incomingPanel); RefreshControls(); }
+    private Form? caller;
+    private void ShowCaller()
+    {
+        var popup = caller = new ThemedDialog
+        {
+            Text = "Voicecon · Входящий звонок", Font = UiTheme.Body, Icon = Icon,
+            ClientSize = new Size(420, 144), Padding = new Padding(14), AutoScaleMode = AutoScaleMode.Dpi,
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, TopMost = true, ShowInTaskbar = true
+        };
+        var grid = Dialogs.Grid();
+        popup.Controls.Add(grid);
+        Dialogs.Row(grid, new UiLabel { Text = incomingTitle.Text, Font = UiTheme.Heading, ForeColor = UiTheme.Current.Text,
+            TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true }, 58);
+        var buttons = Dialogs.Columns(-50, 8, -50);
+        var accept = new SoftButton { Text = "Принять", Glyph = UiIcon.Phone, Tone = ButtonTone.Primary, Dock = DockStyle.Fill };
+        var reject = new SoftButton { Text = "Отклонить", Glyph = UiIcon.HangUp, Tone = ButtonTone.Danger, Dock = DockStyle.Fill };
+        accept.Click += async (_, _) => { ShowWindow(); if (settingsOpen) CloseSettings(); await Run(AcceptIncomingAsync); };
+        reject.Click += (_, _) => RejectIncoming();
+        buttons.Controls.Add(accept, 0, 0); buttons.Controls.Add(reject, 2, 0);
+        Dialogs.Row(grid, buttons, 54);
+        popup.FormClosed += (_, _) =>
+        {
+            if (caller != popup) return;
+            caller = null;
+            if (incomingCall is not null && !quitting) RejectIncoming();
+        };
+        UiPainting.ApplyBackgrounds(popup);
+        popup.Show();
+    }
+    private void ClearIncoming() { incomingCall = null; caller?.Close(); caller = null; sounds.StopRing(); UiMotion.Cancel(incomingPanel); RefreshControls(); }
     private void CancelOutgoing()
     {
         foreach (var call in outgoingCalls.Values.ToArray())
@@ -714,7 +756,7 @@ public sealed partial class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK || contacts is null) return;
         try
         {
-            var friend = FriendCard.Decode(dialog.Code); contacts.Add(friend); presence?.SetFriends(contacts.Friends);
+            var friend = FriendCard.Decode(dialog.Code); contacts.Add(friend); mailbox?.SyncNames(settings.Name, friend); presence?.SetFriends(contacts.Friends);
             RefreshContacts(); contactList.Select("f:" + friend.Id);
             SetHint("Контакт добавлен: " + friend.Name + ". Для звонков он тоже должен добавить ваш код.");
         }
@@ -874,7 +916,7 @@ public sealed partial class MainForm : Form
         if (!string.IsNullOrWhiteSpace(name.Text)) settings.Name = name.Text.Trim(); else name.Text = settings.Name;
         settings.Microphone = (microphones.SelectedItem as Device)?.Name ?? settings.Microphone;
         settings.Speakers = (speakers.SelectedItem as Device)?.Name ?? settings.Speakers;
-        if (oldName != settings.Name) { UpdateSelfCard(); UpdateAvatarControls(); }
+        if (oldName != settings.Name) { mailbox?.SyncNames(settings.Name, changed: true); UpdateSelfCard(); UpdateAvatarControls(); }
         settingsTimer.Stop(); settingsTimer.Start();
     }
     private void PersistSettings() { if (previewMode) return; try { settings.Save(); } catch (Exception ex) { SetHint("Не удалось сохранить настройки: " + ex.Message); } }
@@ -908,11 +950,18 @@ public sealed partial class MainForm : Form
     }
     private void HideToTray()
     {
-        UiMotion.FinishAll(); Hide();
+        UiMotion.FinishAll(); if (tray is not null) tray.Visible = true; Hide();
         if (balloonShown) return; balloonShown = true;
         tray?.ShowBalloonTip(3000, "Voicecon остаётся на связи", "Входящие звонки продолжат поступать. Для полного выхода используйте меню значка.", ToolTipIcon.Info);
     }
-    private void ShowWindow() { windowRequested = true; Show(); WindowState = FormWindowState.Normal; Activate(); }
+    private void ShowWindow()
+    {
+        windowRequested = true;
+        if (!Visible) Show();
+        if (tray is not null) tray.Visible = false;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
     public void DeliverInstanceCommand(string command) => Dispatch(() => { if (command == "exit") { quitting = true; Close(); } else ShowWindow(); });
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
@@ -956,6 +1005,7 @@ public sealed partial class MainForm : Form
     {
         if (disposing)
         {
+            caller?.Dispose();
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             UiMotion.Cancel(themeTrack); DisposeUpdates(); timer.Dispose(); keyPoll.Dispose(); settingsTimer.Dispose(); contactsTimer.Dispose(); tips.Dispose(); StopAllVideo(); capture.Dispose();
             sounds.Dispose(); mailbox?.Dispose(); presence?.Dispose(); room?.Dispose(); contacts?.Dispose(); tray?.Dispose(); process.Dispose(); ownedIcon?.Dispose();

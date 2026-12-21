@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Voicecon</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);VOICECON_MAC</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.24" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.24" />
+    <PackageReference Include="NAudio.Core" Version="2.2.1" />
+    <PackageReference Include="Concentus" Version="2.2.2" />
+    <PackageReference Include="SIPSorcery" Version="10.0.17" />
+    <Compile Include="../Voicecon/AvatarFormat.cs;../Voicecon/AppLog.cs;../Voicecon/AudioEngine.cs;../Voicecon/AudioLevels.cs;../Voicecon/CallMailbox.cs;../Voicecon/CallSession.cs;../Voicecon/ConferenceMixer.cs;../Voicecon/Contacts.cs;../Voicecon/Conversations.cs;../Voicecon/InviteCode.cs;../Voicecon/Latency.cs;../Voicecon/NoiseSuppressor.cs;../Voicecon/Presence.cs;../Voicecon/Settings.cs;../Voicecon/VideoWire.cs;../Voicecon/VoiceJitterBuffer.cs;../Voicecon/VoiceRoom.cs;../Voicecon/ShareAudioPlayer.cs" />
+  </ItemGroup>
+</Project>

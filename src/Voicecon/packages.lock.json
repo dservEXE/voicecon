@@ -1,7 +1,7 @@
 {
   "version": 1,
   "dependencies": {
-    "net10.0-windows10.0.19041": {
+    "net10.0-windows10.0.26100": {
       "Concentus": {
         "type": "Direct",
         "requested": "[2.2.2, )",
@@ -151,7 +151,7 @@
         "contentHash": "+RvLuNHOLW7cxzgDe9yHLoayBgjsuH2/gJtJnuVMxweKrxxYT6TwQNAmt06SFWpjwk68aRcwwD4FfMMA6tZvVA=="
       }
     },
-    "net10.0-windows10.0.19041/win-x64": {
+    "net10.0-windows10.0.26100/win-x64": {
       "Tmds.LibC": {
         "type": "Transitive",
         "resolved": "0.2.0",

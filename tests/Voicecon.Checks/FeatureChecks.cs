@@ -31,6 +31,16 @@ internal static class FeatureChecks
         Require(b.Open(a.Seal(bob, CallSignal.Create("rcpt", id, "x:" + ids[0]))) is null && b.Open(a.Seal(bob, CallSignal.Create("rcpt", id, "d:not-an-id"))) is null && Receipt.Parse("d:" + string.Join(',', ids.Append(ids[0]))) is null, "Malformed receipts are dropped");
         Require(b.Open(a.Seal(bob, new CallSignal("rcpt", id, DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 10 * 3600, "d:" + ids[0]))) is not null, "A receipt may wait on the service like a message");
         using (var reload = new ContactBook(profiles.First)) Require(reload.Id == a.Id && reload.Friends.Count == 1, "DPAPI identity and contact persistence");
+        using (var mailbox = new CallMailbox(b, bob))
+        {
+            CallSignal? Profile(string text) => b.Open(a.Seal(bob, CallSignal.Create("profile", id, text)))?.Signal;
+            Require(Profile(" ") is null && Profile("a\nb") is null && Profile(new string('a', 49)) is null, "Reject malformed profiles");
+            Require(mailbox.ApplyProfile(alice, Profile("Новое имя")!, bob.Name), "Authenticated profile update");
+            using var reopened = new ContactBook(profiles.Second);
+            Require(reopened.Friends.Single() == alice with { Name = "Новое имя" }, "Only the name changes on disk");
+            b.Remove(alice.Id);
+            Require(!mailbox.ApplyProfile(alice, CallSignal.Create("profile", id, "Late"), bob.Name), "No resurrection after removal");
+        }
         using var bitmap = new Bitmap(1920, 1080); using (var graphics = Graphics.FromImage(bitmap)) { graphics.Clear(Color.CornflowerBlue); graphics.FillRectangle(Brushes.Gold, 300, 100, 500, 300); }
         var packet = VideoCodec.Encode(bitmap, 2, 123, 1280, 720); using var decoded = VideoCodec.Decode(packet);
         Require(decoded.Width == 1280 && decoded.Height == 720 && packet.Length <= 48000 && VideoCodec.Sequence(packet) == 123, "Bounded JPEG video roundtrip");
@@ -104,9 +114,10 @@ internal static class FeatureChecks
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "VoiceconChecks-" + Guid.NewGuid().ToString("N"));
         public string First => Path.Combine(root, "a");
+        public string Second => Path.Combine(root, "b");
         public ContactBook A { get; }
         public ContactBook B { get; }
-        public Profiles() { A = new ContactBook(First); B = new ContactBook(Path.Combine(root, "b")); }
+        public Profiles() { A = new ContactBook(First); B = new ContactBook(Second); }
         public void Dispose()
         {
             A.Dispose(); B.Dispose();

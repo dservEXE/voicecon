@@ -10,7 +10,7 @@ namespace Voicecon;
 /// Your avatar travels to the people you call over the encrypted call channel (never through the delivery service).
 /// A friend's avatar received in a one-to-one call is kept on this PC; avatars seen in group calls last for the call only.
 /// </summary>
-public static class Avatars
+public static partial class Avatars
 {
     /// <summary>Colours to choose from; deep enough for white initials in every theme.</summary>
     public static readonly Color[] Palette =
@@ -23,8 +23,6 @@ public static class Avatars
     public const long MaxPhotoFileBytes = 8 * 1024 * 1024;
     /// <summary>Stored photo side; what is sent to friends is smaller.</summary>
     public const int PhotoSize = 192, SharedSize = 96;
-    /// <summary>Largest shared photo accepted from a peer.</summary>
-    public const int MaxSharedBytes = 48 * 1024;
 
     public sealed record Entry(Color? Color, Bitmap? Photo);
     private sealed record Stored(Dictionary<string, string> Colors);
@@ -104,14 +102,6 @@ public static class Avatars
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException) { AppLog.Error("Аватарка не сохранена", ex); }
         }
         Changed?.Invoke();
-    }
-
-    public static bool ValidId(string? id) => id is { Length: 32 } && id.All(Uri.IsHexDigit);
-    public static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
-    public static Color? ParseColor(string? hex)
-    {
-        if (hex is not { Length: 7 } || hex[0] != '#' || !hex.Skip(1).All(Uri.IsHexDigit)) return null;
-        return Color.FromArgb(Convert.ToInt32(hex[1..3], 16), Convert.ToInt32(hex[3..5], 16), Convert.ToInt32(hex[5..7], 16));
     }
 
     /// <summary>Reads a picture the person chose: size-checked, cropped to the centre square and shrunk.</summary>

@@ -33,6 +33,48 @@ public sealed class CallMailbox : IDisposable
         if ((int)response.StatusCode == 429) throw new InvalidOperationException("Сервис доставки временно ограничил запросы. Подождите или используйте подключение по коду.");
         response.EnsureSuccessStatusCode();
     }
+    // Called on the UI thread after connecting, adding a contact or editing our profile.
+    // Never put names on the public presence feed. Older clients ignore these two signals.
+    private readonly Dictionary<string, long> lastReply = [];
+    private long? lastSync;
+    public void SyncNames(string name, FriendCard? added = null, bool changed = false)
+    {
+        if (!Connected) return;
+        var now = Environment.TickCount64;
+        if (added is null && !changed && lastSync is long last && now - last < 60_000) return;
+        if (added is null) lastSync = now;
+        _ = SendProfiles(added is null ? book.Friends.ToArray() : [added], changed ? "profile" : "profile-query", name);
+    }
+
+    private async Task SendProfiles(FriendCard[] friends, string kind, string name)
+    {
+        foreach (var friend in friends)
+        {
+            if (lifetime.IsCancellationRequested || !book.Friends.Any(f => f.Id == friend.Id)) continue;
+            try
+            {
+                await SendAsync(friend, CallSignal.Create(kind, Guid.NewGuid().ToString("N"), name));
+                if (friends.Length > 1) await Task.Delay(250, lifetime.Token);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or System.Security.Cryptography.CryptographicException)
+            {
+                if (ex is InvalidOperationException || lifetime.IsCancellationRequested) return;
+            }
+        }
+    }
+
+    public bool ApplyProfile(FriendCard friend, CallSignal signal, string ownName)
+    {
+        if (signal.Kind is not ("profile-query" or "profile") || signal.Code is null) return false;
+        var now = Environment.TickCount64;
+        if (signal.Kind == "profile-query" && (!lastReply.TryGetValue(friend.Id, out var last) || now - last >= 10_000))
+        {
+            lastReply[friend.Id] = now;
+            _ = SendProfiles([friend], "profile", ownName);
+        }
+        return book.Rename(friend.Id, signal.Code);
+    }
+
     private async Task Listen()
     {
         var retry = 1;

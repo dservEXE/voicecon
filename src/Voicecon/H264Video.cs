@@ -4,19 +4,6 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 namespace Voicecon;
-public static class H264Packet
-{
-    public const int Header = 14, Limit = 2 * 1024 * 1024;
-    public static bool IsH264(byte[] p) => p.Length > Header && p[5] == (byte)'H' && p[6] == (byte)'2' && p[7] == (byte)'6' && p[8] == (byte)'4';
-    public static bool Valid(byte[] p) => IsH264(p) && p.Length <= Limit && p[0] is 1 or 2 && p[13] <= 1 && Width(p) is >= 2 and <= 7680 && Height(p) is >= 2 and <= 4320 && (long)Width(p) * Height(p) <= 33_177_600;
-    public static int Width(byte[] p) => BinaryPrimitives.ReadUInt16LittleEndian(p.AsSpan(9));
-    public static int Height(byte[] p) => BinaryPrimitives.ReadUInt16LittleEndian(p.AsSpan(11));
-    public static byte[] Wrap(byte[] data, byte kind, uint sequence, Size size, bool key)
-    {
-        var p = new byte[data.Length + Header]; p[0] = kind; BinaryPrimitives.WriteUInt32LittleEndian(p.AsSpan(1), sequence); "H264"u8.CopyTo(p.AsSpan(5));
-        BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(9), (ushort)size.Width); BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(11), (ushort)size.Height); p[13] = key ? (byte)1 : (byte)0; data.CopyTo(p, Header); return p;
-    }
-}
 // Splits Annex B access units at encoder-inserted AUD NALs. Bounded even for a malformed helper stream.
 public sealed class AnnexBFrames(Action<byte[], bool> frame)
 {

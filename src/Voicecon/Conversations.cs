@@ -149,7 +149,7 @@ public sealed class ChatStore
         var keyPath = Path.Combine(directory, "key.bin");
         if (File.Exists(keyPath))
         {
-            try { return ProtectedData.Unprotect(File.ReadAllBytes(keyPath), null, DataProtectionScope.CurrentUser); }
+            try { return LocalSecrets.Unprotect(File.ReadAllBytes(keyPath)); }
             catch (CryptographicException ex)
             {
                 // History from another Windows account cannot be read here; keep it aside and start fresh.
@@ -159,7 +159,7 @@ public sealed class ChatStore
             }
         }
         var fresh = RandomNumberGenerator.GetBytes(32);
-        File.WriteAllBytes(keyPath, ProtectedData.Protect(fresh, null, DataProtectionScope.CurrentUser));
+        File.WriteAllBytes(keyPath, LocalSecrets.Protect(fresh));
         return fresh;
     }
 

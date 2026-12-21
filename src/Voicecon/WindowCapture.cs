@@ -22,6 +22,13 @@ public static class ShareSources
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    public static bool Available(ShareSource source)
+    {
+        if (source.Window == IntPtr.Zero)
+            return Screen.AllScreens.Any(s => s.Bounds == source.MonitorBounds);
+        return IsWindowVisible(source.Window) && !IsIconic(source.Window) &&
+            GetWindowThreadProcessId(source.Window, out var pid) != 0 && pid == source.ProcessId;
+    }
     public static List<ShareSource> Enumerate(string mode)
     {
         if (mode == "Экран") return Screen.AllScreens.Select((s, i) => new ShareSource($"Экран {i + 1} · {s.Bounds.Width}×{s.Bounds.Height}", IntPtr.Zero, 0, s.Bounds.Size, i, s.Bounds)).ToList();
@@ -32,7 +39,7 @@ public static class ShareSources
             GetWindowThreadProcessId(hwnd, out var pid); if (pid == Environment.ProcessId) return true;
             if (DwmGetWindowAttribute(hwnd, 14, out var cloaked, 4) == 0 && cloaked != 0) return true;
             var title = new StringBuilder(512); GetWindowText(hwnd, title, title.Capacity); if (title.Length == 0 || !GetWindowRect(hwnd, out var rect) || rect.Right - rect.Left < 32 || rect.Bottom - rect.Top < 32) return true;
-            try { using var p = Process.GetProcessById((int)pid); windows.Add(new($"{p.ProcessName} · {title}", hwnd, (int)pid, new Size(rect.Right - rect.Left, rect.Bottom - rect.Top))); } catch (ArgumentException) { }
+            try { using var p = Process.GetProcessById((int)pid); windows.Add(new($"{p.ProcessName} · {title}", hwnd, (int)pid, new Size(rect.Right - rect.Left, rect.Bottom - rect.Top))); } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
             return true;
         }, IntPtr.Zero);
         return (mode == "Приложение" ? windows.GroupBy(w => w.ProcessId).Select(g => g.OrderByDescending(w => (long)w.Size.Width * w.Size.Height).First()).ToList() : windows).OrderBy(w => w.Label).ToList();
@@ -77,15 +84,20 @@ public sealed class WindowCapture : IDisposable
         fps = frames; NativeSize = output = new Size(item.Size.Width, item.Size.Height);
         item.Closed += (_, _) => Closed?.Invoke("Окно закрыто. Демонстрация остановлена.");
         pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, item.Size);
-        pool.FrameArrived += Arrived; session = pool.CreateCaptureSession(item); session.IsCursorCaptureEnabled = true; session.StartCapture();
+        pool.FrameArrived += Arrived; session = pool.CreateCaptureSession(item); session.IsCursorCaptureEnabled = true;
+        if (!monitor.HasValue && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100))
+            session.IncludeSecondaryWindows = true;
+        session.StartCapture();
     }
     private async void Arrived(Direct3D11CaptureFramePool sender, object args)
     {
-        if (disposed || Environment.TickCount64 - last < 1000.0 / fps || Interlocked.Exchange(ref busy, 1) != 0) return;
-        last = Environment.TickCount64;
+        if (disposed || Interlocked.Exchange(ref busy, 1) != 0) return;
         try
         {
             using var frame = sender.TryGetNextFrame(); if (frame is null) return;
+            // Drain the pool even when skipping a frame. Never block the capture callback on the encoder.
+            if (Environment.TickCount64 - last < 1000 / fps) return;
+            last = Environment.TickCount64;
             // Stop on resize rather than leaking another window or silently changing encoder dimensions.
             if (frame.ContentSize.Width != output.Width || frame.ContentSize.Height != output.Height) { Closed?.Invoke("Размер окна изменился. Выберите окно заново для продолжения."); return; }
             using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Premultiplied);

@@ -36,6 +36,7 @@ public sealed class LatencyHistory
     { points.RemoveAll(p => p.Time < now.AddSeconds(-120)); foreach (var peer in peers.Take(5)) points.Add(new(now, peer.Name, peer.Ping)); }
     public void Clear() => points.Clear();
 }
+#if WINDOWS
 public sealed class LatencyGraph : Control
 {
     public LatencyHistory History { get; }
@@ -90,3 +91,5 @@ public sealed partial class MainForm
         UiPainting.ApplyBackgrounds(dialog); dialog.ShowDialog(this); latencyGraph = null;
     }
 }
+
+#endif

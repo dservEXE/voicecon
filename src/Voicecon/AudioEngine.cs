@@ -7,8 +7,12 @@ namespace Voicecon;
 
 public sealed class AudioEngine : IDisposable
 {
+#if VOICECON_MAC
+    private readonly MacAudio capture, playback;
+#else
     private readonly WaveInEvent capture;
     private readonly WaveOutEvent playback;
+#endif
     private readonly IOpusEncoder encoder;
     private readonly Action<byte[]> send;
     private readonly byte[] encoded = new byte[1275];
@@ -53,6 +57,10 @@ public sealed class AudioEngine : IDisposable
         encoder = OpusCodecFactory.CreateEncoder(VoiceJitterBuffer.SampleRate, 1, OpusApplication.OPUS_APPLICATION_VOIP);
         encoder.Bitrate = 24000; encoder.Complexity = 9; encoder.SignalType = OpusSignal.OPUS_SIGNAL_VOICE;
         encoder.UseDTX = true; encoder.UseInbandFEC = true; encoder.PacketLossPercent = 5;
+#if VOICECON_MAC
+        capture = new MacAudio(OnSamples);
+        playback = new MacAudio(Jitter);
+#else
         capture = new WaveInEvent
         {
             DeviceNumber = microphone, WaveFormat = new WaveFormat(VoiceJitterBuffer.SampleRate, 16, 1),
@@ -62,21 +70,29 @@ public sealed class AudioEngine : IDisposable
         capture.DataAvailable += OnCapture;
         capture.RecordingStopped += (_, e) => { if (!stopped && e.Exception is not null) Error?.Invoke("Микрофон отключён: " + e.Exception.Message); };
         playback.PlaybackStopped += (_, e) => { if (!stopped && e.Exception is not null) Error?.Invoke("Наушники отключены: " + e.Exception.Message); };
+#endif
     }
 
     public void Start()
     {
+#if VOICECON_MAC
+        playback.Start(); capture.Start();
+#else
         playback.Init(Jitter); playback.Play(); capture.StartRecording();
+#endif
     }
 
-    private void OnCapture(object? sender, WaveInEventArgs e)
+#if WINDOWS
+    private void OnCapture(object? sender, WaveInEventArgs e) => OnSamples(e.Buffer, e.BytesRecorded);
+#endif
+    private void OnSamples(byte[] buffer, int length)
     {
         lock (encodeLock)
         {
             if (stopped) return;
             try
             {
-                var samples = MemoryMarshal.Cast<byte, short>(e.Buffer.AsSpan(0, e.BytesRecorded));
+                var samples = MemoryMarshal.Cast<byte, short>(buffer.AsSpan(0, length));
                 foreach (var sample in samples)
                 {
                     frame[fill++] = sample;
@@ -108,7 +124,7 @@ public sealed class AudioEngine : IDisposable
         // The gate holds for about 240 ms whatever the frame length.
         if (InputLevel >= 0.004f) gateHangover = 240 * 16 / frameLength;
         else if (gateHangover > 0) gateHangover--;
-        var keyDown = !PushToTalk || (GetAsyncKeyState(TalkKey) & 0x8000) != 0;
+        var keyDown = !PushToTalk || OperatingSystem.IsWindows() && (GetAsyncKeyState(TalkKey) & 0x8000) != 0;
         Transmitting = !Muted && !Deafened && keyDown && (!NoiseGate || gateHangover > 0);
         // Encoding zero PCM lets Opus enter DTX without leaking the previous voice frame.
         var size = encoder.Encode((Transmitting ? frame : silence).AsSpan(0, frameLength), frameLength, encoded.AsSpan(), encoded.Length);
@@ -118,10 +134,14 @@ public sealed class AudioEngine : IDisposable
     public void Dispose()
     {
         stopped = true;
+#if VOICECON_MAC
+        capture.Dispose();
+#else
         capture.DataAvailable -= OnCapture;
         try { capture.StopRecording(); } catch { }
         capture.Dispose();
         try { playback.Stop(); } catch { }
+#endif
         playback.Dispose();
         lock (encodeLock) encoder.Dispose();
         Jitter.Dispose();
